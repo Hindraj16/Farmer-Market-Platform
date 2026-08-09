@@ -60,3 +60,18 @@ class IsOwnerOrAdmin(BasePermission):
         if request.user.is_staff:
             return True
         return obj.farmer == request.user
+
+# ------------------------------------------------------------------
+# PERMISSIONS
+# ------------------------------------------------------------------
+class IsSellerPermission(BasePermission):
+    """
+    Ensures the user is authenticated and possesses seller/farmer privileges.
+    """
+    def has_permission(self, request, view):
+        return (
+            request.user 
+            and request.user.is_authenticated 
+            and (getattr(request.user, 'is_seller', False) or getattr(request.user, 'is_farmer', False))
+        )
+

@@ -370,8 +370,8 @@ class SellerOrderSerializer(serializers.ModelSerializer):
 # 3. SELLER DASHBOARD & PRODUCT SERIALIZERS
 # =====================================================================
 class FarmerProductSerializer(serializers.ModelSerializer):
-    category_name = serializers.CharField(source='category.name', read_only=True)
-    seller_name = serializers.CharField(source='farmer.full_name', read_only=True) # Checked: Mapped to farmer
+    category_name = serializers.CharField(source='category.name', read_only=True, default='')
+    seller_name = serializers.SerializerMethodField()
     sold_quantity = serializers.SerializerMethodField()
     total_sales = serializers.SerializerMethodField()
     status = serializers.SerializerMethodField()
@@ -384,21 +384,32 @@ class FarmerProductSerializer(serializers.ModelSerializer):
             'status', 'image', 'seller_name'
         ]
 
+    def get_seller_name(self, obj):
+        user = getattr(obj, 'farmer', None) or getattr(obj, 'seller', None)
+        if not user:
+            return "Local Producer"
+        full_name = user.get_full_name()
+        return full_name if full_name and full_name.strip() else user.username
+
     def get_sold_quantity(self, obj):
-        # Maps to items using the order's delivered lowercase key configuration
-        result = OrderItem.objects.filter(
-            product=obj,
-            order__status='delivered'
-        ).aggregate(total_sol=Sum('quantity'))
-        return result['total_sol'] or 0
+        try:
+            result = OrderItem.objects.filter(
+                product=obj,
+                order__status='delivered'
+            ).aggregate(total_sol=Sum('quantity'))
+            return result['total_sol'] or 0
+        except Exception:
+            return 0
 
     def get_total_sales(self, obj):
         sold_qty = self.get_sold_quantity(obj)
-        price = obj.discount_price if obj.discount_price else obj.price
+        price = getattr(obj, 'discount_price', None) or getattr(obj, 'price', 0)
         return float(sold_qty * price)
 
     def get_status(self, obj):
-        return "Active" if (obj.stock or 0) > 0 and obj.available else "Out of Stock"
+        stock = getattr(obj, 'stock', 0) or 0
+        is_avail = getattr(obj, 'available', getattr(obj, 'is_available', True))
+        return "Active" if stock > 0 and is_avail else "Out of Stock"
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -409,58 +420,204 @@ class CategorySerializer(serializers.ModelSerializer):
         fields = ['id', 'name', 'description', 'parent', 'subcategories']
 
     def get_subcategories(self, obj):
-        children = obj.subcategories.all()
-        return CategorySerializer(children, many=True).data
+        try:
+            children = obj.subcategories.all()
+            return CategorySerializer(children, many=True).data
+        except Exception:
+            return []
 
 
+# =====================================================================
+# 3. PRODUCT SERIALIZERS
+# =====================================================================
 class ProductSerializer(serializers.ModelSerializer):
-    category_name = serializers.CharField(write_only=True, required=False)
-    cat = serializers.CharField(source="category.name", read_only=True)
+    category = serializers.SerializerMethodField()
+    seller_name = serializers.SerializerMethodField()
+    farmer_name = serializers.SerializerMethodField()
+    farm_location = serializers.SerializerMethodField()
+    image = serializers.SerializerMethodField()
+    organic = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
         fields = [
-            "id", "name", "category_name", "cat", "price", 
-            "discount_price", "stock", "unit", "image", "farmer", "available"
+            "id",
+            "name",
+            "description",
+            "price",
+            "stock",
+            "unit",
+            "organic",
+            "category",
+            "seller_name",
+            "farmer_name",
+            "farm_location",
+            "delivery_status",
+            "shelf_life",
+            "image",
+            "created_at",
         ]
-        read_only_fields = ["farmer"]
 
-    def create(self, validated_data):
-        category_name = validated_data.pop("category_name", "Vegetables")
-        category, created = Category.objects.get_or_create(name=category_name)
+    def get_category(self, obj):
+        return obj.category or "General Produce"
 
-        validated_data["category"] = category
-        validated_data["farmer"] = self.context["request"].user
-        return Product.objects.create(**validated_data)
+    def get_seller_name(self, obj):
+        seller = getattr(obj, "seller", None)
 
+        if seller:
+            full_name = ""
+
+            if hasattr(seller, "get_full_name"):
+                full_name = seller.get_full_name()
+
+            if full_name and full_name.strip():
+                return full_name
+
+            return getattr(
+                seller,
+                "username",
+                "Verified Local Producer"
+            )
+
+        return "Verified Local Producer"
+
+    def get_farmer_name(self, obj):
+        return self.get_seller_name(obj)
+
+    def get_farm_location(self, obj):
+        return obj.farm_location or "Regional Hub"
+
+    def get_image(self, obj):
+        request = self.context.get("request")
+
+        if obj.image:
+            try:
+                if request:
+                    return request.build_absolute_uri(
+                        obj.image.url
+                    )
+
+                return obj.image.url
+
+            except Exception:
+                pass
+
+        return (
+            "https://images.unsplash.com/"
+            "photo-1610348725531-843dff563e2c?w=600"
+        )
+
+    def get_organic(self, obj):
+        try:
+            return obj.details.organic
+        except ProductDetails.DoesNotExist:
+            return False
 
 class ProductDetailSerializer(serializers.ModelSerializer):
-    farmer_profile = serializers.SerializerMethodField()
-    cat = serializers.CharField(source='category.name', read_only=True)
-    description = serializers.CharField(source='details.description', read_only=True)
-    organic = serializers.BooleanField(source='details.organic', read_only=True)
+    category = serializers.CharField(
+        source="category",
+        read_only=True
+    )
+
+    seller_name = serializers.SerializerMethodField()
+    description = serializers.SerializerMethodField()
+    organic = serializers.SerializerMethodField()
+    farm_location = serializers.SerializerMethodField()
+    delivery_status = serializers.SerializerMethodField()
+    image = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
         fields = [
-            'id', 'name', 'cat', 'unit', 'price', 'discount_price', 
-            'stock', 'image', 'farmer_profile', 'description', 'organic'
+            "id",
+            "name",
+            "category",
+            "unit",
+            "price",
+            "stock",
+            "image",
+            "seller_name",
+            "farm_location",
+            "delivery_status",
+            "description",
+            "organic",
         ]
 
-    def get_farmer_profile(self, obj):
+    def get_seller_name(self, obj):
+        seller = getattr(obj, "seller", None)
+
+        if not seller:
+            return "Verified Local Producer"
+
+        full_name = ""
+
+        if hasattr(seller, "get_full_name"):
+            full_name = seller.get_full_name()
+
+        if full_name and full_name.strip():
+            return full_name
+
+        return getattr(
+            seller,
+            "username",
+            "Verified Local Producer"
+        )
+
+    def get_description(self, obj):
+        # ProductDetails description first
         try:
-            farmer_user = obj.farmer
-            if farmer_user:
-                profile = UserProfile.objects.get(user=farmer_user)
-                return UserProfileSerializer(profile, context=self.context).data
-            return None
-        except UserProfile.DoesNotExist:
-            return None
+            if obj.details.description:
+                return obj.details.description
+        except ProductDetails.DoesNotExist:
+            pass
+
+        # Product description fallback
+        return (
+            obj.description
+            or "Fresh yield item locally processed and curated directly via organic farms."
+        )
+
+    def get_organic(self, obj):
+        try:
+            return obj.details.organic
+        except ProductDetails.DoesNotExist:
+            return False
+
+    def get_farm_location(self, obj):
+        return obj.farm_location or "Regional Hub"
+
+    def get_delivery_status(self, obj):
+        return (
+            "Ready for Dispatch"
+            if obj.stock > 0
+            else "Out of Stock"
+        )
+
+    def get_image(self, obj):
+        request = self.context.get("request")
+
+        if obj.image:
+            try:
+                if request:
+                    return request.build_absolute_uri(
+                        obj.image.url
+                    )
+
+                return obj.image.url
+
+            except Exception:
+                pass
+
+        return (
+            "https://images.unsplash.com/"
+            "photo-1610348725531-843dff563e2c?w=600"
+        )
 
 
 # =====================================================================
 # 4. CART MANAGEMENT
 # =====================================================================
+
 class CartItemSerializer(serializers.ModelSerializer):
     product = ProductSerializer(read_only=True)
     product_id = serializers.PrimaryKeyRelatedField(
@@ -473,6 +630,7 @@ class CartItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = CartItem
         fields = ['id', 'cart', 'product', 'product_id', 'quantity', 'subtotal']
+        read_only_fields = ['id', 'cart']
 
     def validate_quantity(self, value):
         if value < 1:
@@ -480,7 +638,12 @@ class CartItemSerializer(serializers.ModelSerializer):
         return value
 
     def get_subtotal(self, obj):
-        return obj.subtotal()
+        if hasattr(obj, 'subtotal'):
+            val = getattr(obj, 'subtotal')
+            return val() if callable(val) else val
+        price = getattr(getattr(obj, 'product', None), 'price', 0) or 0
+        return price * getattr(obj, 'quantity', 0)
+
 
 class CartSerializer(serializers.ModelSerializer):
     items = CartItemSerializer(many=True, read_only=True)
@@ -489,21 +652,24 @@ class CartSerializer(serializers.ModelSerializer):
     class Meta:
         model = Cart
         fields = ['id', 'user', 'items', 'coupon_code', 'created_at', 'updated_at', 'total']
-        read_only_fields = ['user', 'items', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'user', 'items', 'created_at', 'updated_at']
 
     def get_total(self, obj):
-        return float(obj.total())
+        if hasattr(obj, 'total'):
+            val = getattr(obj, 'total')
+            return float(val() if callable(val) else val)
+        return 0.0
+
 
 # =====================================================================
 # 5. LOGISTICS & ORDERS
 # =====================================================================
+
 class OrderItemSerializer(serializers.ModelSerializer):
     product_name = serializers.ReadOnlyField(source='product.name')
     product_image = serializers.ImageField(source='product.image', read_only=True)
     farmer_id = serializers.ReadOnlyField(source='product.farmer_id', default=None)
     subtotal = serializers.SerializerMethodField()
-    
-    # 1. ADD THIS LINE so DRF pulls status safely from the parent Order model:
     status = serializers.ReadOnlyField(source='order.status')
 
     class Meta:
@@ -529,6 +695,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
         price = getattr(obj, 'price', 0) or 0
         quantity = getattr(obj, 'quantity', 0) or 0
         return price * quantity
+
 
 class OrderSerializer(serializers.ModelSerializer):
     user = serializers.PrimaryKeyRelatedField(read_only=True)
@@ -560,17 +727,16 @@ class OrderSerializer(serializers.ModelSerializer):
             'total_amount', 
             'items'
         ]
-        read_only_fields = ['user', 'created_at', 'total_amount']
+        read_only_fields = ['id', 'user', 'created_at', 'total_amount']
 
     def validate_address(self, value):
-        """Security Check: Ensures address belongs to the requesting user"""
+        """Ensures the selected shipping address belongs to the authenticated user."""
         request = self.context.get('request')
         if request and hasattr(request, 'user') and request.user.is_authenticated:
             if value.user != request.user:
                 raise serializers.ValidationError("This address does not belong to your account.")
         return value
 
-    # Defensive alias to guarantee DRF executes validation regardless of source routing
     def validate_shipping_address(self, value):
         return self.validate_address(value)
 

@@ -248,28 +248,58 @@ class Category(models.Model):
 # Product
 # -------------------------
 class Product(models.Model):
-    farmer = models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.CASCADE,related_name='products')
-    category = models.ForeignKey(Category,on_delete=models.SET_NULL,null=True,blank=True,related_name='products')
+    UNIT_CHOICES = [
+        ('Kg', 'Kilogram (Kg)'),
+        ('Gram', 'Gram (g)'),
+        ('Litre', 'Litre (L)'),
+        ('Ml', 'Millilitre (ml)'),
+        ('Piece', 'Piece / Unit'),
+        ('Dozen', 'Dozen'),
+        ('Quintal', 'Quintal (100 Kg)'),
+        ('Ton', 'Ton'),
+        ('Pack', 'Packet / Bundle'),
+    ]
+
+    seller = models.ForeignKey(
+        settings.AUTH_USER_MODEL, 
+        on_delete=models.CASCADE, 
+        related_name='products'
+    )
     name = models.CharField(max_length=255)
-    unit = models.CharField(max_length=20, default='kg')
+    category = models.CharField(max_length=100, default='General Produce', db_index=True)
     price = models.DecimalField(max_digits=10, decimal_places=2)
-    discount_price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
-    stock = models.PositiveIntegerField(default=0)
-    available = models.BooleanField(default=True)
-    is_verified = models.BooleanField(default=False)
-    rating = models.FloatField(default=0.0)
-    image = models.ImageField(upload_to='products/', null=True, blank=True)
+    unit = models.CharField(
+        max_length=20, 
+        choices=UNIT_CHOICES, 
+        default='Kg', 
+        help_text="Select measurement unit for this product"
+    )
+    stock = models.IntegerField(default=0)
+    description = models.TextField(blank=True, null=True)
+    
+    # Extra attributes for product specs
+    farm_location = models.CharField(max_length=255, blank=True, null=True)
+    delivery_status = models.CharField(max_length=100, default='Ready for Dispatch')
+    shelf_life = models.CharField(max_length=100, blank=True, null=True)
+    image = models.ImageField(upload_to='products/', blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
+    class Meta:
+        ordering = ['-created_at']
+
     def __str__(self):
-        return f"{self.name} ({self.farmer.email})"
+        return f"{self.name} - ₹{self.price}/{self.unit}"
 
 
 # -------------------------
 # Product Details
 # -------------------------
 class ProductDetails(models.Model):
-    product = models.OneToOneField(Product,on_delete=models.CASCADE,related_name='details')
+    product = models.OneToOneField(
+        Product, 
+        on_delete=models.CASCADE, 
+        related_name='details'
+    )
     description = models.TextField(blank=True)
     expiry_date = models.DateField(null=True, blank=True)
     organic = models.BooleanField(default=False)
@@ -280,7 +310,6 @@ class ProductDetails(models.Model):
 
     def __str__(self):
         return f"Details for {self.product.name}"
-
 
 # -------------------------
 # Cart

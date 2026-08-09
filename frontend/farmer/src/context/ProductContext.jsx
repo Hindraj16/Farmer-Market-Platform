@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback, useEffect } from "react";
+import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from "react";
 import axios from "axios";
 
 const ProductContext = createContext();
@@ -9,15 +9,21 @@ export const ProductProvider = ({ children }) => {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  
+  // Ref lock to prevent overlapping fetch triggers from multiple components
+  const isFetching = useRef(false);
 
   const refreshProducts = useCallback(async () => {
+    // If a request is already in-flight, ignore duplicate calls
+    if (isFetching.current) return;
+    
+    isFetching.current = true;
     setLoading(true);
     setError(null);
+
     try {
-      // Standard unauthenticated call for public marketplace
       const response = await axios.get(`${API_BASE_URL}/products/`);
       
-      // Handle DRF paginated responses ({ results: [...] }) and flat lists ([...])
       const data = response.data;
       const productList = Array.isArray(data) ? data : data.results || [];
 
@@ -28,10 +34,10 @@ export const ProductProvider = ({ children }) => {
       setProducts([]);
     } finally {
       setLoading(false);
+      isFetching.current = false;
     }
   }, []);
 
-  // Fetch initial product catalog on initial app / provider mount
   useEffect(() => {
     refreshProducts();
   }, [refreshProducts]);

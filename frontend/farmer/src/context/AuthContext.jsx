@@ -1,18 +1,28 @@
-import React, { createContext, useState, useEffect } from 'react';
+import React, { createContext, useState, useEffect, useCallback } from 'react';
 
 export const AuthContext = createContext(null);
+
+const API_BASE_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api";
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(() => localStorage.getItem('access_token') || null);
   const [loading, setLoading] = useState(true);
 
+  // Handle Logout (wrapped in useCallback for stable reference)
+  const logout = useCallback(() => {
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('refresh_token');
+    setToken(null);
+    setUser(null);
+  }, []);
+
   // Load user profile on initial app load if token exists
   useEffect(() => {
     const initAuth = async () => {
       if (token) {
         try {
-          const response = await fetch('/api/user/profile/', {
+          const response = await fetch(`${API_BASE_URL}/user/profile/`, {
             headers: {
               'Authorization': `Bearer ${token}`,
               'Content-Type': 'application/json',
@@ -27,21 +37,23 @@ export const AuthProvider = ({ children }) => {
             logout();
           }
         } catch (error) {
-          console.error("Failed to authenticate with existing token", error);
+          console.error("Failed to authenticate with existing token:", error);
           logout();
         }
+      } else {
+        setUser(null);
       }
       setLoading(false);
     };
 
     initAuth();
-  }, [token]);
+  }, [token, logout]);
 
   // Handle Login
   const login = async (credentials) => {
     setLoading(true);
     try {
-      const response = await fetch('/api/token/', {
+      const response = await fetch(`${API_BASE_URL}/token/`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(credentials),
@@ -67,14 +79,6 @@ export const AuthProvider = ({ children }) => {
     } finally {
       setLoading(false);
     }
-  };
-
-  // Handle Logout
-  const logout = () => {
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('refresh_token');
-    setToken(null);
-    setUser(null);
   };
 
   const value = {

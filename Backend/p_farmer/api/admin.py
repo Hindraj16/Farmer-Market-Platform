@@ -287,27 +287,38 @@ class CategoryAdmin(admin.ModelAdmin):
 
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
-    inlines = [ProductDetailsInline]
+    # Standard fields present on your Product model
     list_display = (
-        "id",
-        "name",
-        "farmer",
-        "category",
-        "price",
-        "stock",
-        "available",
-        "is_verified",
+        'id',
+        'name',
+        'get_seller',
+        'price',
+        'unit',
+        'stock',
+        'get_status',
     )
-    list_filter = (
-        "available",
-        "is_verified",
-        "category",
-    )
-    search_fields = (
-        "name",
-        "farmer__email",
-    )
+    
+    # Filter by existing fields (category and created_at if available)
+    list_filter = ('category',)
+    
+    search_fields = ('name', 'description')
 
+    @admin.display(description='Seller / Farmer')
+    def get_seller(self, obj):
+        # Checks for 'farmer' or 'seller' attributes safely
+        user = getattr(obj, 'farmer', None) or getattr(obj, 'seller', None)
+        if user:
+            full_name = user.get_full_name()
+            return full_name if full_name.strip() else user.username
+        return "N/A"
+
+    @admin.display(description='Status')
+    def get_status(self, obj):
+        # Checks for 'available' or 'is_available' boolean flags or defaults to stock count
+        is_avail = getattr(obj, 'available', getattr(obj, 'is_available', True))
+        if (obj.stock or 0) > 0 and is_avail:
+            return "Active"
+        return "Out of Stock"
 
 # ------------------------------------------------------------------
 # Active Cart & Cart Items Admin Setup

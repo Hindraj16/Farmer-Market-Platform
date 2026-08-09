@@ -11,6 +11,7 @@ from django.db import transaction
 from django.http import HttpResponse
 from io import BytesIO
 import csv
+from decimal import Decimal
 from django.contrib.auth import get_user_model
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import MultiPartParser, FormParser
@@ -28,7 +29,7 @@ from .serializers import (
     OrderSerializer, PaymentSerializer, ReviewSerializer, CustomerOrderSerializer,
     WishlistSerializer, NotificationSerializer, DeliveryStatusSerializer,SellerOrderItemSerializer,
 )
-from .permissions import IsAdmin, IsSeller, IsUser, IsOwnerOrAdmin, IsOwnerOrReadOnly
+from .permissions import IsAdmin, IsSeller, IsUser, IsOwnerOrAdmin, IsOwnerOrReadOnly, IsSellerPermission
 
 User = get_user_model()
 
@@ -112,7 +113,7 @@ class SellerDashboardView(APIView):
             return Response(payload, status=status.HTTP_200_OK)
             
         except Exception as e:
-            return Response(
+            return Response( 
                 {"error": str(e)}, 
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
@@ -452,20 +453,6 @@ except ImportError:
     OPENPYXL_AVAILABLE = False
 
 
-# ------------------------------------------------------------------
-# PERMISSIONS
-# ------------------------------------------------------------------
-class IsSellerPermission(permissions.BasePermission):
-    """
-    Ensures the user is authenticated and possesses seller/farmer privileges.
-    """
-    def has_permission(self, request, view):
-        return (
-            request.user 
-            and request.user.is_authenticated 
-            and (getattr(request.user, 'is_seller', False) or getattr(request.user, 'is_farmer', False))
-        )
-
 
 # ------------------------------------------------------------------
 # ORDER LIST VIEW
@@ -475,7 +462,7 @@ class SellerOrderListView(generics.ListAPIView):
     GET /api/v1/seller/orders/
     Returns orders that contain products belonging to the logged-in seller.
     """
-    serializer_class = SellerOrderSerializer  
+    serializer_class = OrderSerializer  
     permission_classes = [IsSellerPermission]
 
     def get_queryset(self):
@@ -769,9 +756,6 @@ class SellerOrderViewSet(viewsets.ModelViewSet):
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
-# ------------------------------------------------------------------
-# FARMER MY PRODUCTS VIEWSET
-# ------------------------------------------------------------------
 class MyProductsViewSet(viewsets.ModelViewSet):
     serializer_class = FarmerProductSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -780,53 +764,81 @@ class MyProductsViewSet(viewsets.ModelViewSet):
         user = self.request.user
         if not user or not user.is_authenticated:
             return Product.objects.none()
-
+        # Admin/staff can see all products
         if user.is_staff:
-            return Product.objects.all().order_by('-created_at')
-            
-        return Product.objects.filter(farmer=user).order_by('-created_at')
+            return Product.objects.all().order_by("-created_at")
+        # Seller can see ONLY their own products
+        return Product.objects.filter(
+            seller=user
+        ).order_by("-created_at")
 
     def perform_create(self, serializer):
-        serializer.save(farmer=self.request.user)
-
-    @action(detail=False, methods=['get'], url_path='dashboard-metrics')
+        # Automatically assign logged-in seller
+        serializer.save(
+            seller=self.request.user
+        )
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="dashboard-metrics"
+    )
     def dashboard_metrics(self, request, *args, **kwargs):
         user = request.user
-        
         if not user or not user.is_authenticated:
             return Response(
-                {"detail": "Authentication credentials were not provided."}, 
+                {
+                    "detail": "Authentication credentials were not provided."
+                },
                 status=status.HTTP_401_UNAUTHORIZED
             )
-
-        status_field = 'item_status' if hasattr(OrderItem, 'item_status') else 'status'
-        price_field = F('price') if hasattr(OrderItem, 'price') else F('product__price')
-
         if user.is_staff:
             user_products = Product.objects.all()
-            delivered_items = OrderItem.objects.filter(**{f"{status_field}__iexact": 'delivered'})
+
+            delivered_items = OrderItem.objects.filter(
+                order__status__iexact="delivered"
+            )
         else:
-            user_products = Product.objects.filter(farmer=user)
-            delivered_items = OrderItem.objects.filter(product__farmer=user, **{f"{status_field}__iexact": 'delivered'})
-        
+            user_products = Product.objects.filter(
+                seller=user
+            )
+            delivered_items = OrderItem.objects.filter(
+                product__seller=user,
+                order__status__iexact="delivered"
+            )
         total_products = user_products.count()
-        
         active_stock = user_products.aggregate(
-            total_stock=Coalesce(Sum('stock'), 0)
-        )['total_stock']
-        
+            total_stock=Coalesce(
+                Sum("stock"),
+                0
+            )
+        )["total_stock"]
         total_revenue = delivered_items.aggregate(
             total=Coalesce(
-                Sum(price_field * F('quantity'), output_field=DecimalField(max_digits=12, decimal_places=2)), 
-                Value(0.0, output_field=DecimalField())
+                Sum(
+                    F("price") * F("quantity"),
+                    output_field=DecimalField(
+                        max_digits=12,
+                        decimal_places=2
+                    )
+                ),
+                Value(
+                    Decimal("0.00"),
+                    output_field=DecimalField(
+                        max_digits=12,
+                        decimal_places=2
+                    )
+                )
             )
-        )['total']
-        
-        return Response({
-            "total_products": total_products,
-            "active_stock": active_stock,
-            "total_revenue": float(total_revenue)
-        }, status=status.HTTP_200_OK)
+        )["total"]
+        return Response(
+            {
+                "total_products": total_products,
+                "active_stock": active_stock,
+                "total_revenue": float(total_revenue or 0),
+            },
+            status=status.HTTP_200_OK
+        )
+
 
 # =====================================================================
 # 7. MARKETPLACE VIEWSETS
@@ -836,9 +848,7 @@ class CategoryViewSet(viewsets.ModelViewSet):
     serializer_class = CategorySerializer
     permission_classes = [permissions.IsAuthenticatedOrReadOnly]
 
-
 class ProductViewSet(viewsets.ModelViewSet):
-    queryset = Product.objects.select_related("farmer","category").all()
     permission_classes = [permissions.IsAuthenticatedOrReadOnly]
 
     def get_serializer_class(self):
@@ -847,50 +857,83 @@ class ProductViewSet(viewsets.ModelViewSet):
         return ProductSerializer
 
     def get_queryset(self):
-        queryset = Product.objects.select_related("farmer","category")
-        if (self.request.query_params.get("dashboard") == "true" and self.request.user.is_authenticated):
-            return queryset.filter(farmer=self.request.user)
-        return queryset
+        # Safely prefetch relational fields ('seller' and 'details')
+        queryset = Product.objects.select_related("seller", "details").all()
+
+        # 1. Filter products for the logged-in seller/farmer in dashboard
+        if self.request.query_params.get("dashboard") == "true" and self.request.user.is_authenticated:
+            queryset = queryset.filter(seller=self.request.user)
+
+        # 2. Category filtering (?category=Fruits)
+        category_param = self.request.query_params.get("category")
+        if category_param:
+            queryset = queryset.filter(category__icontains=category_param)
+
+        # 3. Search query (?search=tomato)
+        search_query = self.request.query_params.get("search")
+        if search_query:
+            queryset = queryset.filter(
+                Q(name__icontains=search_query) | Q(description__icontains=search_query)
+            )
+
+        return queryset.order_by("-created_at")
 
     def perform_create(self, serializer):
-        category_name = self.request.data.get("category_name")
-        category = None
+        category_name = self.request.data.get("category_name") or self.request.data.get("category")
+        
+        save_kwargs = {"seller": self.request.user}
         if category_name:
-            category, created = Category.objects.get_or_create(name=category_name)
-        serializer.save(farmer=self.request.user,category=category)
+            save_kwargs["category"] = category_name  # Expects string based on model definition
+
+        serializer.save(**save_kwargs)
 
     def perform_update(self, serializer):
-        print("====== perform_update called ======")
-
-        category_name = self.request.data.get("category_name")
-
+        category_name = self.request.data.get("category_name") or self.request.data.get("category")
         if category_name:
-            category, created = Category.objects.get_or_create(name=category_name)
-            serializer.save(category=category)
+            serializer.save(category=category_name)
         else:
             serializer.save()
 
     @action(detail=True, methods=['post'], permission_classes=[permissions.IsAuthenticated])
     def verify(self, request, pk=None):
         product = self.get_object()
-        if request.user.role != 'admin' and not request.user.is_staff:
-            return Response({"detail": "Only admin can verify products."}, status=status.HTTP_403_FORBIDDEN)
+
+        # Verify admin access across different custom User model attributes
+        is_admin = (
+            getattr(request.user, 'is_staff', False) or 
+            getattr(request.user, 'role', None) == 'admin' or 
+            getattr(request.user, 'user_type', None) == 'admin'
+        )
+
+        if not is_admin:
+            return Response(
+                {"detail": "Only admins can verify products."}, 
+                status=status.HTTP_403_FORBIDDEN
+            )
+
         product.is_verified = True
         product.save()
 
-        if product.farmer:
-            Notification.objects.create(user=product.farmer, message=f"Your product '{product.name}' has been verified.")
-        return Response({"detail": "Product verified."}, status=status.HTTP_200_OK)
+        # Send notification to seller
+        if product.seller:
+            try:
+                Notification.objects.create(
+                    user=product.seller,
+                    message=f"Your product '{product.name}' has been verified."
+                )
+            except Exception:
+                pass  # Avoid failure if Notification schema differs
+
+        return Response({"detail": "Product verified successfully."}, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'], permission_classes=[permissions.IsAuthenticated])
     def add_review(self, request, pk=None):
         product = self.get_object()
-        ser = ReviewSerializer(data={**request.data, "product_id": product.id})
-        ser.is_valid(raise_exception=True)
-        ser.save(user=request.user)
-        return Response({"detail": "Review added."}, status=status.HTTP_201_CREATED)
-
-
+        serializer = ReviewSerializer(data={**request.data, "product_id": product.id})
+        serializer.is_valid(raise_exception=True)
+        serializer.save(user=request.user)
+        return Response({"detail": "Review added successfully."}, status=status.HTTP_201_CREATED)
+    
 # =====================================================================
 # 8. CART & LOGISTICS MANAGEMENT
 # =====================================================================

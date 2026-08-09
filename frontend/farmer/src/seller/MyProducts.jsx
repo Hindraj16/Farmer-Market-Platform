@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Edit2, Trash2, PlusCircle, Search, Eye, Filter, Loader2, RefreshCw, Layers, TrendingUp, Archive, AlertCircle } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
-import apiClient, { fetchProducts, deleteProduct } from '../utils/apiClient'; // Adjust path if needed
+import apiClient, { deleteProduct } from '../utils/apiClient';
 
 export default function MyProducts() {
   const navigate = useNavigate();
@@ -16,20 +16,19 @@ export default function MyProducts() {
     setLoading(true);
     setError("");
     try {
-      // Execute product catalog fetch and metrics API concurrently
+      // Execute seller-specific products fetch and dashboard-metrics concurrently
       const [productsResult, metricsResult] = await Promise.allSettled([
-        fetchProducts(),
+        apiClient.get("my-products/"),
         apiClient.get("my-products/dashboard-metrics/")
       ]);
 
-      // 1. Process Product Catalog Response
+      // 1. Process Seller Products Response
       if (productsResult.status === "fulfilled") {
-        const data = productsResult.value;
-        // Handle paginated (DRF results) or direct array responses safely
+        const data = productsResult.value.data;
         setProducts(Array.isArray(data) ? data : data.results || []);
       } else {
         console.error("Products API Failed:", productsResult.reason);
-        setError("Failed to load inventory table rows from the server.");
+        setError("Failed to load seller product inventory from the server.");
       }
 
       // 2. Process Analytical Metrics Response
@@ -65,14 +64,14 @@ export default function MyProducts() {
 
   // Dynamic search tracking computations
   const filteredProducts = products.filter(product => {
-    const matchesSearch = product.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                          (product.sku && product.sku.toLowerCase().includes(searchTerm.toLowerCase()));
-    const matchesCategory = selectedCategory === "All" || product.category_name === selectedCategory;
+    const matchesSearch = product.name?.toLowerCase().includes(searchTerm.toLowerCase());
+    const categoryName = typeof product.category === 'string' ? product.category : product.category?.name;
+    const matchesCategory = selectedCategory === "All" || categoryName === selectedCategory;
     return matchesSearch && matchesCategory;
   });
 
-  // Extract valid category selections present inside the database responses dynamically
-  const uniqueCategories = ["All", ...new Set(products.map(p => p.category_name).filter(Boolean))];
+  // Extract valid category selections present inside backend response dynamically
+  const uniqueCategories = ["All", ...new Set(products.map(p => typeof p.category === 'string' ? p.category : p.category?.name).filter(Boolean))];
 
   if (loading) {
     return (
@@ -113,7 +112,7 @@ export default function MyProducts() {
           <div className="p-3 bg-slate-100 rounded-xl text-slate-700"><Archive className="w-6 h-6" /></div>
           <div>
             <span className="text-xs text-slate-400 block font-semibold">Total Products</span>
-            <span className="text-xl font-black text-slate-900">{metrics.total_products} Skus Listed</span>
+            <span className="text-xl font-black text-slate-900">{metrics.total_products} Items Listed</span>
           </div>
         </div>
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center gap-4">
@@ -168,85 +167,85 @@ export default function MyProducts() {
       {/* Grid Display Mapping */}
       {filteredProducts.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center text-slate-400 text-sm font-medium">
-          No matching operational warehouse profiles or catalog rows matched current logic query configurations.
+          No matching operational warehouse profiles or catalog rows matched current query configurations.
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-6">
-          {filteredProducts.map((product) => (
-            <div key={product.id} className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col justify-between hover:shadow-md transition-shadow">
-              <div>
-                <div className="h-44 bg-slate-100 relative">
-                  <img 
-                    src={product.image || 'https://images.unsplash.com/photo-1610348725531-843dff563e2c?w=400'} 
-                    alt={product.name} 
-                    className="w-full h-full object-cover" 
-                  />
-                  <span className={`absolute top-3 right-3 px-2.5 py-0.5 rounded-full text-xs font-bold text-white shadow-xs ${
-                    product.status === 'Active' ? 'bg-emerald-500' : 'bg-rose-500'
-                  }`}>
-                    {product.status || 'Active'}
-                  </span>
-                </div>
-                
-                <div className="p-5 space-y-3">
-                  <div className="space-y-0.5">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded">
-                      {product.category_name || 'General Product'}
+          {filteredProducts.map((product) => {
+            const categoryLabel = typeof product.category === 'string' ? product.category : (product.category?.name || 'General Produce');
+            const stockQty = product.stock ?? product.stock_quantity ?? 0;
+
+            return (
+              <div key={product.id} className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col justify-between hover:shadow-md transition-shadow">
+                <div>
+                  <div className="h-44 bg-slate-100 relative">
+                    <img 
+                      src={product.image || 'https://images.unsplash.com/photo-1610348725531-843dff563e2c?w=400'} 
+                      alt={product.name} 
+                      className="w-full h-full object-cover" 
+                    />
+                    <span className={`absolute top-3 right-3 px-2.5 py-0.5 rounded-full text-xs font-bold text-white shadow-xs ${
+                      stockQty > 0 ? 'bg-emerald-500' : 'bg-rose-500'
+                    }`}>
+                      {stockQty > 0 ? 'In Stock' : 'Out of Stock'}
                     </span>
-                    <h3 className="font-extrabold text-slate-800 text-base line-clamp-1 pt-1">{product.name}</h3>
-                    <p className="text-[11px] font-mono font-semibold text-slate-400">SKU: {product.sku || 'N/A'}</p>
                   </div>
-
-                  {/* Core Metrics Table */}
-                  <div className="bg-slate-50 rounded-xl p-3 grid grid-cols-2 gap-y-2 gap-x-1 text-xs border border-slate-100">
-                    <div>
-                      <span className="text-slate-400 block font-medium scale-90 origin-left">Rate Base</span>
-                      <span className="font-bold text-slate-900">₹{product.price}/{product.unit || 'unit'}</span>
-                    </div>
-                    <div className="text-right">
-                      <span className="text-slate-400 block font-medium scale-90 origin-right">Stock Qty</span>
-                      <span className={`font-bold ${product.stock_quantity === 0 ? 'text-rose-600' : 'text-slate-700'}`}>
-                        {product.stock_quantity} Left
+                  
+                  <div className="p-5 space-y-3">
+                    <div className="space-y-0.5">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded">
+                        {categoryLabel}
                       </span>
+                      <h3 className="font-extrabold text-slate-800 text-base line-clamp-1 pt-1">{product.name}</h3>
                     </div>
-                    <div className="border-t border-slate-200/60 pt-1.5 mt-0.5">
-                      <span className="text-slate-400 block font-medium scale-90 origin-left">Units Sold</span>
-                      <span className="font-bold text-slate-800">{product.sold_quantity || 0} Delivered</span>
-                    </div>
-                    <div className="text-right border-t border-slate-200/60 pt-1.5 mt-0.5">
-                      <span className="text-slate-400 block font-medium scale-90 origin-right">Gross Yield</span>
-                      <span className="font-black text-emerald-700">₹{product.total_sales || 0}</span>
+
+                    {/* Core Metrics Table */}
+                    <div className="bg-slate-50 rounded-xl p-3 grid grid-cols-2 gap-y-2 gap-x-1 text-xs border border-slate-100">
+                      <div>
+                        <span className="text-slate-400 block font-medium scale-90 origin-left">Rate Base</span>
+                        <span className="font-bold text-slate-900">₹{product.price}/{product.unit || 'Kg'}</span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-slate-400 block font-medium scale-90 origin-right">Stock Qty</span>
+                        <span className={`font-bold ${stockQty === 0 ? 'text-rose-600' : 'text-slate-700'}`}>
+                          {stockQty} {product.unit || 'Units'} Left
+                        </span>
+                      </div>
+                      <div className="border-t border-slate-200/60 pt-1.5 mt-0.5 col-span-2">
+                        <span className="text-slate-400 block font-medium scale-90 origin-left">Dispatch Status</span>
+                        <span className="font-bold text-slate-800">{product.delivery_status || 'Ready for Dispatch'}</span>
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
 
-              {/* Action Buttons Footer */}
-              <div className="p-5 pt-0 grid grid-cols-3 gap-2">
-                <button 
-                  onClick={() => navigate(`/catalog/product/${product.id}`)}
-                  className="flex items-center justify-center py-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-600 transition-colors" 
-                  title="Preview Product View"
-                >
-                  <Eye className="w-4 h-4" />
-                </button>
-                <button 
-                  onClick={() => navigate(`/farmer-dashboard/edit-product/${product.id}`)}
-                  className="flex items-center justify-center py-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-100 rounded-xl text-emerald-700 transition-colors" 
-                  title="Modify Parameters"
-                >
-                  <Edit2 className="w-4 h-4" />
-                </button>
-                <button 
-                  onClick={() => handleDelete(product.id)}
-                  className="flex items-center justify-center py-2 bg-rose-50 hover:bg-rose-100 border border-rose-100 rounded-xl text-rose-600 transition-colors" 
-                  title="Purge Entry"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                {/* Action Buttons Footer */}
+                <div className="p-5 pt-0 grid grid-cols-3 gap-2">
+                  <button 
+                    onClick={() => navigate(`/catalog/product/${product.id}`)}
+                    className="flex items-center justify-center py-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-600 transition-colors" 
+                    title="Preview Product View"
+                  >
+                    <Eye className="w-4 h-4" />
+                  </button>
+                  <button 
+                    onClick={() => navigate(`/farmer-dashboard/edit-product/${product.id}`)}
+                    className="flex items-center justify-center py-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-100 rounded-xl text-emerald-700 transition-colors" 
+                    title="Modify Parameters"
+                  >
+                    <Edit2 className="w-4 h-4" />
+                  </button>
+                  <button 
+                    onClick={() => handleDelete(product.id)}
+                    className="flex items-center justify-center py-2 bg-rose-50 hover:bg-rose-100 border border-rose-100 rounded-xl text-rose-600 transition-colors" 
+                    title="Purge Entry"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
