@@ -1,0 +1,7 @@
+node_modules
+Dockerfile
+.git
+.Env
+.idea
+.gitignore
+.vscode
