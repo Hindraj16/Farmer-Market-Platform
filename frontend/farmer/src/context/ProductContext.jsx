@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback } from "react";
+import React, { createContext, useContext, useState, useCallback, useEffect } from "react";
 import axios from "axios";
 
 const ProductContext = createContext();
@@ -14,10 +14,10 @@ export const ProductProvider = ({ children }) => {
     setLoading(true);
     setError(null);
     try {
-      // Use standard unauthenticated axios call for public marketplace view
+      // Standard unauthenticated call for public marketplace
       const response = await axios.get(`${API_BASE_URL}/products/`);
       
-      // Handle both Django REST Framework paginated data ({ results: [...] }) and simple arrays ([...])
+      // Handle DRF paginated responses ({ results: [...] }) and flat lists ([...])
       const data = response.data;
       const productList = Array.isArray(data) ? data : data.results || [];
 
@@ -30,6 +30,11 @@ export const ProductProvider = ({ children }) => {
       setLoading(false);
     }
   }, []);
+
+  // Fetch initial product catalog on initial app / provider mount
+  useEffect(() => {
+    refreshProducts();
+  }, [refreshProducts]);
 
   return (
     <ProductContext.Provider value={{ products, loading, error, refreshProducts }}>

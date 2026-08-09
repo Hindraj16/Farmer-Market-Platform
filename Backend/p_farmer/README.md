@@ -8,7 +8,6 @@ hitesh21@asd.com
 123456789
 
 farmer :
-hindraj21@as.com
 1234
 
 
