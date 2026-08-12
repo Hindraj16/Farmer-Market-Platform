@@ -2,8 +2,8 @@ import axios from "axios";
 
 // Standardize base URL with a trailing slash to prevent URL concatenation issues
 const rawBase = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api/v1";
-export const API_BASE_URL = rawBase.endsWith("/") ? rawBase : `${rawBase}/`;
-export const API_BASE = API_BASE_URL; 
+export const API_BASE_URL = rawBase.endsWith("/") ? rawBase.slice(0, -1) : rawBase;
+export const API_BASE = API_BASE_URL;
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,

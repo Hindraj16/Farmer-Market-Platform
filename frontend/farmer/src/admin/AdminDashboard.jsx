@@ -18,8 +18,8 @@ function AdminDashboard() {
     { id: "product_details", name: "Product Details", icon: <Info size={16} />, category: "Marketplace" },
     { id: "categories", name: "Categories", icon: <Layers size={16} />, category: "Marketplace" },
     
-    { id: "orders", name: "Orders", icon: <FileText size={16} />, category: "Sales & Logistics" },
-    { id: "order_items", name: "Order Items", icon: <ShoppingCart size={16} />, category: "Sales & Logistics" },
+    { id: "order", name: "Orders", icon: <FileText size={16} />, category: "Sales & Logistics" },
+    { id: "order-items", name: "Order Items", icon: <ShoppingCart size={16} />, category: "Sales & Logistics" },
     { id: "delivery_status", name: "Delivery Statuses", icon: <Activity size={16} />, category: "Sales & Logistics" },
     { id: "payments", name: "Payments", icon: <CreditCard size={16} />, category: "Sales & Logistics" },
     
@@ -41,13 +41,13 @@ function AdminDashboard() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
 
-  // 📊 FILTER CONFIGURATION STATES
+  // FILTER CONFIGURATION STATES
   const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
   const [roleFilter, setRoleFilter] = useState("all");
   const [staffFilter, setStaffFilter] = useState("all");
   const [activeFilter, setActiveFilter] = useState("all");
 
-  // 📝 RECORD MODAL EDIT & CREATE STATES
+  // RECORD MODAL EDIT & CREATE STATES
   const [editingRecord, setEditingRecord] = useState(null); 
   const [editFormData, setEditFormData] = useState({});
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -62,21 +62,36 @@ function AdminDashboard() {
 
   const getEndpoint = useCallback((tab) => {
     switch (tab) {
-      case "users": return "user";
+      case "users": return "user"; // or "users" depending on your urls.py
       case "farmer_profiles":
       case "consumer_profiles": return "userprofiles"; 
       case "delivery_persons": return "user"; 
-      case "addresses": return "addresses";
-      case "categories": return "categories";
-      case "delivery_status": return "deliverystatuses";
+      case "products":
       case "product_details": return "products"; 
+      case "categories": return "categories";
+      case "order": return "order"; // 👈 Explicitly check if plural "orders" matches your Django router
+      case "order-items": return "order-items"; // Django default slugifies model names with hyphens
+      case "delivery_status": return "deliverystatuses";
+      case "payments": return "payments";
       case "carts": return "carts"; 
+      case "cart_items": return "cart-items";
+      case "addresses": return "addresses";
       case "wishlists": return "wishlists";
+      case "reviews": return "reviews";
+      case "notifications": return "notifications";
+      case "groups": return "groups";
       default: return tab; 
     }
   }, []);
 
-  // ✅ Memoized stable backend fetching function 
+  // Helper function to build safe URLs without trailing slash conflicts
+  const buildUrl = useCallback((endpoint, id = null) => {
+    const cleanBase = (API_BASE || "").replace(/\/+$/, "");
+    const cleanEndpoint = endpoint.replace(/^\/+|\/+$/g, "");
+    return id ? `${cleanBase}/${cleanEndpoint}/${id}/` : `${cleanBase}/${cleanEndpoint}/`;
+  }, []);
+
+  // Memoized stable backend fetching function 
   const fetchDatabaseData = useCallback(async () => {
     setIsLoading(true);
     setError("");
@@ -89,7 +104,7 @@ function AdminDashboard() {
       const headers = { "Content-Type": "application/json" };
       if (token) headers.Authorization = `Bearer ${token}`;
 
-      const response = await fetch(`${API_BASE}/${modelEndpoint}/`, {
+      const response = await fetch(buildUrl(modelEndpoint), {
         method: "GET",
         headers: headers
       });
@@ -111,7 +126,7 @@ function AdminDashboard() {
     } finally {
       setIsLoading(false);
     }
-  }, [activeTab, getEndpoint, getValidToken]);
+  }, [activeTab, getEndpoint, getValidToken, buildUrl]);
 
   useEffect(() => {
     fetchDatabaseData();
@@ -123,7 +138,7 @@ function AdminDashboard() {
 
   const categories = useMemo(() => [...new Set(sidebarItems.map(item => item.category))], [sidebarItems]);
 
-  // 🔍 SEARCH & FILTERS EVALUATION
+  // SEARCH & FILTERS EVALUATION
   const filteredData = useMemo(() => {
     return tableData.filter((item) => {
       if (!item) return false;
@@ -170,7 +185,6 @@ function AdminDashboard() {
     return [...priorityOrder.filter(k => rawKeys.includes(k)), ...rawKeys.filter(k => !priorityOrder.includes(k))];
   };
 
-  // ✅ UseMemo memoized table headers hook
   const tableHeaders = useMemo(() => extractTableHeaders(filteredData), [filteredData]);
 
   const parseBoolean = (value) => value === true || value === 1 || String(value).toLowerCase() === "true";
@@ -190,7 +204,6 @@ function AdminDashboard() {
     setEditFormData({ ...record });
   };
 
-  // ✅ Controlled Form Change Handler for Edits
   const handleInputChange = (key, value) => {
     setEditFormData((prev) => ({
       ...prev,
@@ -198,7 +211,7 @@ function AdminDashboard() {
     }));
   };
 
-  // ✅ Database Delete Row Transaction Handler
+  // Database Delete Row Transaction Handler
   const handleDelete = async (id, event) => {
     if (event) event.stopPropagation();
     if (!window.confirm("Are you absolutely sure you want to permanently delete this database record?")) return;
@@ -210,7 +223,7 @@ function AdminDashboard() {
       const headers = {};
       if (token) headers.Authorization = `Bearer ${token}`;
 
-      const response = await fetch(`${API_BASE}/${modelEndpoint}/${id}/`, {
+      const response = await fetch(buildUrl(modelEndpoint, id), {
         method: "DELETE",
         headers: headers
       });
@@ -227,7 +240,7 @@ function AdminDashboard() {
     }
   };
 
-  // ✅ Database Row Creation Handler
+  // Database Row Creation Handler
   const handleCreateSubmit = async (e) => {
     e.preventDefault();
     setIsSaving(true);
@@ -240,7 +253,7 @@ function AdminDashboard() {
       const headers = { "Content-Type": "application/json" };
       if (token) headers.Authorization = `Bearer ${token}`;
 
-      const response = await fetch(`${API_BASE}/${modelEndpoint}/`, {
+      const response = await fetch(buildUrl(modelEndpoint), {
         method: "POST",
         headers: headers,
         body: JSON.stringify(createFormData)
@@ -283,7 +296,7 @@ function AdminDashboard() {
       const headers = { "Content-Type": "application/json" };
       if (token) headers.Authorization = `Bearer ${token}`;
 
-      const response = await fetch(`${API_BASE}/${modelEndpoint}/${recordId}/`, {
+      const response = await fetch(buildUrl(modelEndpoint, recordId), {
         method: "PATCH",
         headers: headers,
         body: JSON.stringify(payload)
