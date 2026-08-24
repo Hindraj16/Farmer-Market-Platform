@@ -113,16 +113,18 @@ export default function Orders() {
         setOrders(orderData);
         if (orderData.length > 0) setSelectedOrder(orderData[0]);
       } else {
-        throw ordersRes.reason;
+        console.error("Orders fetch failed:", ordersRes.reason);
       }
 
       if (statsRes.status === "fulfilled") {
         setStats(statsRes.value.data);
+      } else {
+        console.warn("Stats fetch failed, using fallback calculations.");
       }
     } catch (err) {
       console.error("Order fetch error:", err);
       setError(err.response?.data?.detail || "Failed to fetch purchase history.");
-    } fontFinally: {
+    } finally { // Fixed typo here (was fontFinally)
       setLoading(false);
     }
   };

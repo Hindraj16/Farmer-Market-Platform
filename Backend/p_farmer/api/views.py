@@ -27,9 +27,9 @@ from .serializers import (
     AddressSerializer, UserProfileSerializer, CategorySerializer, ProductSerializer,
     ProductDetailSerializer, CartItemSerializer, CartSerializer, OrderItemSerializer, SellerOrderSerializer,
     OrderSerializer, PaymentSerializer, ReviewSerializer, CustomerOrderSerializer,
-    WishlistSerializer, NotificationSerializer, DeliveryStatusSerializer,SellerOrderItemSerializer,
+    WishlistSerializer, NotificationSerializer, DeliveryStatusSerializer, SellerOrderItemSerializer,
 )
-from .permissions import IsAdmin, IsSeller, IsUser, IsOwnerOrAdmin, IsOwnerOrReadOnly, IsSellerPermission
+from .permissions import IsAdmin, IsSeller, IsUser, IsOwnerOrReadOnly
 
 User = get_user_model()
 
@@ -452,40 +452,23 @@ try:
 except ImportError:
     OPENPYXL_AVAILABLE = False
 
-
-
-# ------------------------------------------------------------------
-# ORDER LIST VIEW
-# ------------------------------------------------------------------
 class SellerOrderListView(generics.ListAPIView):
-    """
-    GET /api/v1/seller/orders/
-    Returns orders that contain products belonging to the logged-in seller.
-    """
     serializer_class = OrderSerializer  
-    permission_classes = [IsSellerPermission]
+    permission_classes = [IsSeller]
 
     def get_queryset(self):
         seller = self.request.user
         return Order.objects.filter(
-            items__product__farmer=seller
+            items__product__seller=seller  # <-- Changed from farmer to seller
         ).select_related('user').prefetch_related(
             'items__product'
         ).distinct().order_by('-created_at')
 
-
-# ------------------------------------------------------------------
 # ORDER DETAIL VIEW
-# ------------------------------------------------------------------
 class SellerOrderDetailView(generics.RetrieveAPIView):
-    """
-    GET /api/v1/seller/orders/{id}/
-    Returns isolated details for a specific order.
-    """
     serializer_class = SellerOrderSerializer
-    permission_classes = [IsSellerPermission]
+    permission_classes = [IsSeller]
     lookup_field = 'id'
-
     def get_queryset(self):
         seller = self.request.user
         return Order.objects.filter(
@@ -493,15 +476,9 @@ class SellerOrderDetailView(generics.RetrieveAPIView):
         ).select_related('user').prefetch_related('items__product').distinct()
 
 
-# ------------------------------------------------------------------
 # ORDER STATUS UPDATE VIEW
-# ------------------------------------------------------------------
 class SellerOrderStatusUpdateView(APIView):
-    """
-    PATCH /api/v1/seller/orders/{id}/status/
-    Updates the status of ONLY the logged-in seller's line items.
-    """
-    permission_classes = [IsSellerPermission]
+    permission_classes = [IsSeller]
 
     def patch(self, request, id):
         seller = request.user
@@ -529,20 +506,13 @@ class SellerOrderStatusUpdateView(APIView):
             "message": f"Successfully updated {updated_count} item(s) status to '{new_status}'."
         }, status=status.HTTP_200_OK)
 
-
-# ------------------------------------------------------------------
-# STATISTICS VIEW
-# ------------------------------------------------------------------
 class SellerOrderStatisticsView(APIView):
-    """
-    GET /api/v1/seller/orders/statistics/
-    Returns dashboard metrics aggregated directly in SQL for performance.
-    """
-    permission_classes = [IsSellerPermission]
+    permission_classes = [IsSeller]
 
     def get(self, request):
         seller = request.user
-        items = OrderItem.objects.filter(product__farmer=seller)
+        # <-- Changed from product__farmer to product__seller
+        items = OrderItem.objects.filter(product__seller=seller)
 
         # Dynamic status field handling
         status_field = 'item_status' if hasattr(OrderItem, 'item_status') else 'status'
@@ -564,7 +534,6 @@ class SellerOrderStatisticsView(APIView):
             returned=Count('id', filter=Q(**{f"{status_field}__iexact": 'returned'})),
         )
 
-        # Pure database revenue aggregation (excluding cancelled items)
         revenue_query = items.exclude(**{f"{status_field}__iexact": 'cancelled'}).aggregate(
             total_revenue=Coalesce(
                 Sum(price_field * F('quantity'), output_field=DecimalField(max_digits=12, decimal_places=2)),
@@ -578,17 +547,10 @@ class SellerOrderStatisticsView(APIView):
         }
 
         return Response(stats, status=status.HTTP_200_OK)
-
-
-# ------------------------------------------------------------------
+    
 # EXPORT ORDERS VIEW (EXCEL / CSV)
-# ------------------------------------------------------------------
 class SellerOrderExportView(APIView):
-    """
-    GET /api/v1/seller/orders/export/
-    Downloads seller's orders in Excel (.xlsx) or CSV format.
-    """
-    permission_classes = [IsSellerPermission]
+    permission_classes = [IsSeller]
 
     def get(self, request):
         seller = request.user
@@ -673,11 +635,7 @@ class SellerOrderExportView(APIView):
 # SELLER / VENDOR ORDER VIEWSET
 # ------------------------------------------------------------------
 class SellerOrderViewSet(viewsets.ModelViewSet):
-    """
-    Handles Vendor Sales ('Orders Received').
-    Strict Security: Sellers ONLY query OrderItems for products where product.farmer == request.user.
-    """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [IsSeller]
     serializer_class = SellerOrderItemSerializer
 
     def get_queryset(self):
@@ -1074,31 +1032,65 @@ class OrderView(APIView):
 
 class OrderViewSet(viewsets.ModelViewSet):
     serializer_class = OrderSerializer
-    permission_classes = [permissions.IsAuthenticated,IsOwnerOrReadOnly]
-    queryset = (Order.objects.all())
+    permission_classes = [permissions.IsAuthenticated, IsOwnerOrReadOnly]
+    
+    # Provide a safe default queryset; dynamic filtering happens in get_queryset
+    queryset = Order.objects.none()
+
     def get_queryset(self):
         user = self.request.user
         if not user.is_authenticated:
             return Order.objects.none()
-        queryset = ( Order.objects.filter(user=user).prefetch_related('items','items__product').order_by('-created_at'))
-        return queryset
-    def perform_create(self,serializer):
+        
+        # Optimize queries with prefetch_related to prevent N+1 performance problems
+        return Order.objects.filter(user=user).prefetch_related(
+            'items', 
+            'items__product'
+        ).order_by('-created_at')
+
+    def perform_create(self, serializer):
         serializer.save(user=self.request.user)
-    @action(detail=True,methods=['post'],permission_classes=[permissions.IsAdminUser])
-    def change_status(self,request,pk=None):
+
+    # FIX FOR 404: Added the statistics endpoint action
+    @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
+    def statistics(self, request):
+        user_orders = self.get_queryset()
+        
+        stats = {
+            "total_purchases": user_orders.count(),
+            "pending": user_orders.filter(status__iexact='pending').count(),
+            "shipped": user_orders.filter(status__iexact='shipped').count(),
+            "delivered": user_orders.filter(status__iexact='delivered').count(),
+        }
+        return Response(stats, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'], permission_classes=[permissions.IsAdminUser])
+    def change_status(self, request, pk=None):
         order = self.get_object()
-        new_status = (request.data.get('status'))
-        if (new_status not in dict( Order.STATUS_CHOICES)):
-            return Response({"detail":"Invalid status"},status=status.HTTP_400_BAD_REQUEST)
-        order.status = (new_status)
+        new_status = request.data.get('status')
+        
+        if new_status not in dict(Order.STATUS_CHOICES):
+            return Response({"detail": "Invalid status"}, status=status.HTTP_400_BAD_REQUEST)
+        
+        order.status = new_status
         order.save()
-        Notification.objects.create(user=order.user,message=f"Order {order.id} "f"updated to "f"{new_status}")
-        return Response(OrderSerializer(order).data,status=status.HTTP_200_OK)
+        
+        Notification.objects.create(
+            user=order.user, 
+            message=f"Order {order.id} updated to {new_status}"
+        )
+        return Response(OrderSerializer(order).data, status=status.HTTP_200_OK)
 
 class OrderItemViewSet(viewsets.ModelViewSet):
-    queryset = OrderItem.objects.all()
     serializer_class = OrderItemSerializer 
     permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        user = self.request.user
+        if not user.is_authenticated:
+            return OrderItem.objects.none()
+        # Ensure users can only view order items belonging to their own orders
+        return OrderItem.objects.filter(order__user=user)
 
 class PaymentViewSet(viewsets.ModelViewSet):
     queryset = Payment.objects.all()

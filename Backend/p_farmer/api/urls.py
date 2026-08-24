@@ -82,7 +82,6 @@ urlpatterns = [
 
     # 5. CHECKOUT
     path('checkout/', OrderView.as_view(), name='order-checkout'),
-
     # 6. ROUTER URLS (Placed last to prevent matching static endpoints as dynamic params)
     path('', include(router.urls)),
 ]
